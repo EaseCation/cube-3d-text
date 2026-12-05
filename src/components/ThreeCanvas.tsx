@@ -240,10 +240,18 @@ const CanvasTools: React.FC<CanvasToolsProps> = ({
                         const geometry = mesh.geometry as THREE.BufferGeometry;
                         if (!geometry.getAttribute("position")?.count) ready = false;
                         const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                        let textureError: string | null = null;
                         for (const material of materials) {
                             if (!(material instanceof THREE.MeshBasicMaterial) || !material.map) continue;
+                            if (typeof material.map.userData?.loadError === "string") {
+                                textureError = material.map.userData.loadError;
+                                break;
+                            }
                             const image = material.map.image as { width?: number; height?: number; complete?: boolean } | undefined;
                             if (!image?.width || !image?.height || image.complete === false) ready = false;
+                        }
+                        if (textureError) {
+                            throw new Error(textureError);
                         }
                     });
                     if (ready && meshCount >= lineCount) {

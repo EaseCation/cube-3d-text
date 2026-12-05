@@ -92,7 +92,7 @@ const AppContent: React.FC<AppContentProps> = ({ themeMode, onThemeToggle }) => 
         return () => window.removeEventListener('resize', handleResize);
     }, []);
 
-    const [texts, setTexts] = useState<Text3DData[]>([
+    const [texts, setTexts] = useState<Text3DData[]>(() => renderMode ? [] : [
         {
             content: gLang('defaultText1'),
             opts: {
@@ -233,7 +233,14 @@ const AppContent: React.FC<AppContentProps> = ({ themeMode, onThemeToggle }) => 
                 renderingRef.current = true;
                 try {
                     const prepared = await prepareTitle(spec);
-                    const canvas = threeCanvasRef.current;
+                    let canvas = threeCanvasRef.current;
+                    if (!canvas) {
+                        const waitUntil = Date.now() + 5000;
+                        while (!canvas && Date.now() < waitUntil) {
+                            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+                            canvas = threeCanvasRef.current;
+                        }
+                    }
                     if (!canvas) throw new Error("The 3D canvas is not ready");
                     const revision = ++renderRevisionRef.current;
                     setGlobalFontId(TITLE_DEFAULTS.fontId);

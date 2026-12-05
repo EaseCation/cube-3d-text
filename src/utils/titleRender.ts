@@ -66,6 +66,12 @@ export interface TitleRenderCapabilities {
   fonts: string[];
   materialPresets: Array<{ id: string; kind: "texture" | "gradient" | "color"; colors: string[] }>;
   defaults: { width: number; height: number; padding: number; fontId: string; presetId: string };
+  features: {
+    inlineMaterials: boolean;
+    cameraTypes: Array<"perspective" | "orthographic">;
+    screenOutlineMaxWidth: number;
+    returnBase64: boolean;
+  };
 }
 
 export interface TitleRenderResult {
@@ -128,17 +134,38 @@ export async function getTitleCapabilities(): Promise<TitleRenderCapabilities> {
       };
     }),
     defaults: TITLE_DEFAULTS,
+    features: {
+      inlineMaterials: true,
+      cameraTypes: ["perspective", "orthographic"],
+      screenOutlineMaxWidth: 48,
+      returnBase64: true,
+    },
   };
 }
 
+function requiredNumberAt(value: unknown, path: string, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`${path} must be a number between ${min} and ${max}`);
+  }
+  return value;
+}
+
 function parseInlineMaterial(value: unknown, path: string): TextMaterials {
-  if (isSerializedMaterial(value)) {
-    return deserializeMaterial(value);
+  const mat = isSerializedMaterial(value)
+    ? deserializeMaterial(value)
+    : isTextMaterials(value)
+      ? value
+      : null;
+  if (!mat) {
+    throw new Error(`${path} must be a valid TextMaterials or SerializedMaterial object`);
   }
-  if (isTextMaterials(value)) {
-    return value;
+  for (const face of ["front", "back", "up", "down", "left", "right", "outline"] as const) {
+    const opt = mat[face];
+    if (opt.mode === "image" && (!opt.image || !opt.image.trim())) {
+      throw new Error(`${path}.${face}.image must be a non-empty image URL or data URI`);
+    }
   }
-  throw new Error(`${path} must be a valid TextMaterials or SerializedMaterial object`);
+  return mat;
 }
 
 function vec3At(value: unknown, path: string): [number, number, number] {
@@ -146,9 +173,9 @@ function vec3At(value: unknown, path: string): [number, number, number] {
     throw new Error(`${path} must be a [x, y, z] array of 3 numbers`);
   }
   return [
-    numberAt(value[0], `${path}[0]`, 0, -10000, 10000),
-    numberAt(value[1], `${path}[1]`, 0, -10000, 10000),
-    numberAt(value[2], `${path}[2]`, 0, -10000, 10000),
+    requiredNumberAt(value[0], `${path}[0]`, -10000, 10000),
+    requiredNumberAt(value[1], `${path}[1]`, -10000, 10000),
+    requiredNumberAt(value[2], `${path}[2]`, -10000, 10000),
   ];
 }
 
@@ -167,7 +194,7 @@ function parseCameraSpec(value: unknown): TitleCameraSpec | undefined {
     fov: cam.fov === undefined ? undefined : numberAt(cam.fov, "spec.camera.fov", 75, 10, 120),
     elevationDeg: cam.elevationDeg === undefined
       ? undefined
-      : numberAt(cam.elevationDeg, "spec.camera.elevationDeg", 21.8, -80, 80),
+      : numberAt(cam.elevationDeg, "spec.camera.elevationDeg", -21.8, -80, 80),
     azimuthDeg: cam.azimuthDeg === undefined
       ? undefined
       : numberAt(cam.azimuthDeg, "spec.camera.azimuthDeg", 0, -180, 180),
@@ -180,7 +207,7 @@ function parseCameraSpec(value: unknown): TitleCameraSpec | undefined {
 function parseScreenOutlineSpec(value: unknown): TitleScreenOutlineSpec | undefined {
   if (value === undefined) return undefined;
   const outline = objectAt(value, "spec.screenOutline");
-  const width = numberAt(outline.width, "spec.screenOutline.width", 0, 0, 48);
+  const width = requiredNumberAt(outline.width, "spec.screenOutline.width", 0, 48);
   let color = "#141418";
   if (outline.color !== undefined) {
     if (typeof outline.color !== "string" || !outline.color.trim()) {
@@ -290,9 +317,9 @@ export async function prepareTitle(spec: unknown): Promise<{
       x: numberAt(line.x, `spec.lines[${index}].x`, 0, -100, 100),
       y: line.y === undefined ? undefined : numberAt(line.y, `spec.lines[${index}].y`, 0, -100, 100),
       z: numberAt(line.z, `spec.lines[${index}].z`, 0, -100, 100),
-      rotX: numberAt(line.yaw ?? line.rotX, `spec.lines[${index}].rotX`, 0, -180, 180),
-      rotY: numberAt(line.pitch ?? line.rotY, `spec.lines[${index}].rotY`, 0, -180, 180),
-      rotZ: numberAt(line.roll ?? line.rotZ, `spec.lines[${index}].rotZ`, 0, -180, 180),
+      rotX: numberAt(line.yaw ?? line.rotX, `spec.lines[${index}].${line.yaw !== undefined ? "yaw" : "rotX"}`, 0, -180, 180),
+      rotY: numberAt(line.pitch ?? line.rotY, `spec.lines[${index}].${line.pitch !== undefined ? "pitch" : "rotY"}`, 0, -180, 180),
+      rotZ: numberAt(line.roll ?? line.rotZ, `spec.lines[${index}].${line.roll !== undefined ? "roll" : "rotZ"}`, 0, -180, 180),
     });
   }
 

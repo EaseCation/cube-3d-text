@@ -102,10 +102,11 @@ test("renders inline custom materials with camera override, screenOutline, and b
   await page.goto("/?mode=render");
   await page.waitForFunction(() => !!(window as RenderWindow).cube3DText);
 
-  const solidMat = {
+  const tinyPixelPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const texturedMat = {
     version: 1 as const,
     material: {
-      front: { mode: "color" as const, color: "#ffd84d" },
+      front: { mode: "image" as const, image: tinyPixelPng, repeatX: 1, repeatY: 1, offsetX: 0, offsetY: 0 },
       back: { mode: "color" as const, color: "#7a3b10" },
       up: { mode: "color" as const, color: "#fff2a8" },
       down: { mode: "color" as const, color: "#4d1e0a" },
@@ -121,7 +122,7 @@ test("renders inline custom materials with camera override, screenOutline, and b
       width: 960,
       height: 420,
       padding: 0.14,
-      camera: { fov: 40, elevationDeg: 5, azimuthDeg: 0 },
+      camera: { fov: 40, elevationDeg: -5, azimuthDeg: 0 },
       screenOutline: { width: 4, color: "#141418" },
       materials: { custom_gold: mat },
       lines: [
@@ -134,7 +135,7 @@ test("renders inline custom materials with camera override, screenOutline, and b
       ],
     },
     { triggerDownload: false, returnBase64: true },
-  ), solidMat);
+  ), texturedMat);
 
   expect(result.width).toBe(960);
   expect(result.height).toBe(420);
@@ -169,7 +170,7 @@ test("renders inline custom materials with camera override, screenOutline, and b
       ],
     },
     { triggerDownload: false, returnBase64: true },
-  ), solidMat);
+  ), texturedMat);
   expect(orthoRes.pngBase64).toBeTruthy();
   expect(Buffer.from(orthoRes.pngBase64!, "base64").length).toBeGreaterThan(1500);
 });

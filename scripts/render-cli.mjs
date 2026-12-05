@@ -16,7 +16,6 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "@playwright/test";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,9 +33,14 @@ const MIME = {
   ".ttf": "font/ttf",
 };
 
+const VALUE_FLAGS = new Set(["spec", "out", "jobs", "materials-dir", "dist", "chrome"]);
+
 function expandHome(p) {
-  if (!p) return p;
-  return p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p;
+  if (typeof p !== "string" || !p) return p;
+  if (p.startsWith("~/") || p.startsWith("~\\")) {
+    return path.join(os.homedir(), p.slice(2));
+  }
+  return p;
 }
 
 function parseArgs(argv) {
@@ -48,9 +52,24 @@ function parseArgs(argv) {
     } else if (a === "--json") {
       args.json = true;
     } else if (a.startsWith("--")) {
-      const key = a.slice(2);
-      const val = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : true;
-      args[key] = val;
+      const eqIdx = a.indexOf("=");
+      if (eqIdx !== -1) {
+        const key = a.slice(2, eqIdx);
+        const val = a.slice(eqIdx + 1);
+        if (!VALUE_FLAGS.has(key)) throw new Error(`Unknown option: --${key}`);
+        if (!val) throw new Error(`Option --${key} requires a non-empty value`);
+        args[key] = val;
+      } else {
+        const key = a.slice(2);
+        if (!VALUE_FLAGS.has(key)) throw new Error(`Unknown option: --${key}`);
+        const next = argv[i + 1];
+        if (!next || (next.startsWith("--") && next !== "-")) {
+          throw new Error(`Option --${key} requires a value`);
+        }
+        args[key] = argv[++i];
+      }
+    } else {
+      throw new Error(`Unexpected positional argument: ${a}`);
     }
   }
   return args;
@@ -58,8 +77,8 @@ function parseArgs(argv) {
 
 function printHelp() {
   console.log(`Usage:
-  cube-3d-text-render --spec <spec.json|-> --out <output.png> [options]
-  cube-3d-text-render --jobs <jobs.json> [options]
+  node scripts/render-cli.mjs --spec <spec.json|-> --out <output.png> [options]
+  node scripts/render-cli.mjs --jobs <jobs.json> [options]
 
 Options:
   --spec <path|->         Single TitleRenderSpec JSON file (or "-" for stdin)
@@ -71,6 +90,20 @@ Options:
   --json                  Print structured JSON result to stdout
   -h, --help              Show this help message
 `);
+}
+
+async function loadChromium() {
+  for (const modName of ["playwright-core", "playwright", "@playwright/test"]) {
+    try {
+      const mod = await import(modName);
+      if (mod?.chromium) return mod.chromium;
+    } catch {
+      // Try next candidate
+    }
+  }
+  throw new Error(
+    'Playwright is not installed. Run "yarn install" inside cube-3d-text (or install playwright-core).',
+  );
 }
 
 function detectBrowserExecutable(explicitPath) {
@@ -108,17 +141,42 @@ function detectBrowserExecutable(explicitPath) {
 }
 
 function startStaticServer(rootDir) {
-  return new Promise((resolve) => {
+  const resolvedRoot = path.resolve(rootDir);
+  const rootPrefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : resolvedRoot + path.sep;
+  return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      const reqPath = (req.url || "/").split("?")[0];
-      let filePath = path.join(rootDir, reqPath === "/" ? "index.html" : reqPath);
+      let decodedPath;
+      try {
+        decodedPath = decodeURIComponent((req.url || "/").split("?")[0]);
+      } catch {
+        res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Bad Request");
+        return;
+      }
+
+      const relPath = decodedPath === "/" ? "index.html" : decodedPath.replace(/^\/+/, "");
+      let filePath = path.resolve(resolvedRoot, relPath);
+      if (filePath !== resolvedRoot && !filePath.startsWith(rootPrefix)) {
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Forbidden");
+        return;
+      }
+
       if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        filePath = path.join(rootDir, "index.html");
+        filePath = path.join(resolvedRoot, "index.html");
       }
       const ext = path.extname(filePath).toLowerCase();
       res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
-      fs.createReadStream(filePath).pipe(res);
+      const stream = fs.createReadStream(filePath);
+      stream.on("error", () => {
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+        }
+        res.end("Internal Server Error");
+      });
+      stream.pipe(res);
     });
+    server.on("error", reject);
     server.listen(0, "127.0.0.1", () => {
       resolve({ server, port: server.address().port });
     });
@@ -170,6 +228,15 @@ async function main() {
     if (!Array.isArray(jobs) || jobs.length === 0) {
       throw new Error("--jobs must point to a non-empty JSON array");
     }
+    for (let i = 0; i < jobs.length; i++) {
+      const job = jobs[i];
+      if (!job || typeof job !== "object" || typeof job.out !== "string" || !job.out.trim()) {
+        throw new Error(`jobs[${i}].out must be a non-empty string`);
+      }
+      if (!job.spec || typeof job.spec !== "object" || Array.isArray(job.spec)) {
+        throw new Error(`jobs[${i}].spec must be an object`);
+      }
+    }
     baseDir = path.dirname(jobsPath);
   } else if (args.spec) {
     if (!args.out) throw new Error("--out <output.png> is required when using --spec");
@@ -184,6 +251,7 @@ async function main() {
   }
 
   const dirMaterials = args["materials-dir"] ? loadMaterialsDir(args["materials-dir"]) : {};
+  const chromium = await loadChromium();
 
   const manifestPath = path.join(REPO_ROOT, "cube-static-assets.json");
   const fontMap = new Map();
@@ -206,8 +274,27 @@ async function main() {
   const browser = await chromium.launch({
     headless: true,
     ...(executablePath ? { executablePath } : {}),
-    args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"],
+    args: [
+      "--use-gl=angle",
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+      "--enable-webgl",
+      "--ignore-gpu-blocklist",
+    ],
   });
+
+  let cleanedUp = false;
+  const cleanup = async () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    await browser.close().catch(() => {});
+    server.close();
+  };
+  const onSignal = (sig) => {
+    void cleanup().finally(() => process.exit(sig === "SIGINT" ? 130 : 143));
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
 
   const outputs = [];
   try {
@@ -229,7 +316,7 @@ async function main() {
       });
     }
 
-    await page.goto(`http://127.0.0.1:${port}/?mode=render`, { waitUntil: "networkidle" });
+    await page.goto(`http://127.0.0.1:${port}/?mode=render`, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => Boolean(window.cube3DText), { timeout: 20000 });
 
     for (const job of jobs) {
@@ -252,8 +339,9 @@ async function main() {
       }
     }
   } finally {
-    await browser.close();
-    server.close();
+    process.removeListener("SIGINT", onSignal);
+    process.removeListener("SIGTERM", onSignal);
+    await cleanup();
   }
 
   if (args.json) {
