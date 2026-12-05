@@ -1,11 +1,31 @@
-import { Text3DData } from "../types/text";
+import { Text3DData, TextMaterials } from "../types/text";
 import { builtinFontsMap } from "./fonts";
 import { materialLoader } from "./materialLoader";
+import {
+  deserializeMaterial,
+  isSerializedMaterial,
+  isTextMaterials,
+  SerializedMaterial,
+} from "./materialSerializer";
+
+export type InlineMaterialSpec = SerializedMaterial | TextMaterials;
+
+export interface TitleCameraSpec {
+  fov?: number;
+  elevationDeg?: number;
+  azimuthDeg?: number;
+}
+
+export interface TitleScreenOutlineSpec {
+  width: number;
+  color?: string;
+}
 
 export interface TitleLineSpec {
   text: string;
   fontId?: string;
   presetId?: string;
+  material?: InlineMaterialSpec;
   size?: number;
   depth?: number;
   outlineWidth?: number;
@@ -23,7 +43,15 @@ export interface TitleRenderSpec {
   width?: number;
   height?: number;
   padding?: number;
+  camera?: TitleCameraSpec;
+  screenOutline?: TitleScreenOutlineSpec;
+  materials?: Record<string, InlineMaterialSpec>;
   lines: TitleLineSpec[];
+}
+
+export interface TitleRenderOptions {
+  triggerDownload?: boolean;
+  returnBase64?: boolean;
 }
 
 export interface TitleRenderCapabilities {
@@ -38,11 +66,12 @@ export interface TitleRenderResult {
   height: number;
   fileName: string;
   downloadUrl: string;
+  pngBase64?: string;
 }
 
 export interface Cube3DTextAPI {
   getCapabilities: () => Promise<TitleRenderCapabilities>;
-  renderTitle: (spec: TitleRenderSpec) => Promise<TitleRenderResult>;
+  renderTitle: (spec: TitleRenderSpec, options?: TitleRenderOptions) => Promise<TitleRenderResult>;
 }
 
 declare global {
@@ -95,10 +124,50 @@ export async function getTitleCapabilities(): Promise<TitleRenderCapabilities> {
   };
 }
 
+function parseInlineMaterial(value: unknown, path: string): TextMaterials {
+  if (isSerializedMaterial(value)) {
+    return deserializeMaterial(value);
+  }
+  if (isTextMaterials(value)) {
+    return value;
+  }
+  throw new Error(`${path} must be a valid TextMaterials or SerializedMaterial object`);
+}
+
+function parseCameraSpec(value: unknown): TitleCameraSpec | undefined {
+  if (value === undefined) return undefined;
+  const cam = objectAt(value, "spec.camera");
+  return {
+    fov: cam.fov === undefined ? undefined : numberAt(cam.fov, "spec.camera.fov", 75, 10, 120),
+    elevationDeg: cam.elevationDeg === undefined
+      ? undefined
+      : numberAt(cam.elevationDeg, "spec.camera.elevationDeg", 21.8, -80, 80),
+    azimuthDeg: cam.azimuthDeg === undefined
+      ? undefined
+      : numberAt(cam.azimuthDeg, "spec.camera.azimuthDeg", 0, -180, 180),
+  };
+}
+
+function parseScreenOutlineSpec(value: unknown): TitleScreenOutlineSpec | undefined {
+  if (value === undefined) return undefined;
+  const outline = objectAt(value, "spec.screenOutline");
+  const width = numberAt(outline.width, "spec.screenOutline.width", 0, 0, 48);
+  let color = "#141418";
+  if (outline.color !== undefined) {
+    if (typeof outline.color !== "string" || !outline.color.trim()) {
+      throw new Error("spec.screenOutline.color must be a non-empty color string");
+    }
+    color = outline.color.trim();
+  }
+  return { width, color };
+}
+
 export async function prepareTitle(spec: unknown): Promise<{
   width: number;
   height: number;
   padding: number;
+  camera?: TitleCameraSpec;
+  screenOutline?: TitleScreenOutlineSpec;
   texts: Text3DData[];
 }> {
   const input = objectAt(spec, "spec");
@@ -109,29 +178,82 @@ export async function prepareTitle(spec: unknown): Promise<{
     throw new Error("spec dimensions must be whole pixels and at most 8 megapixels");
   }
   const padding = numberAt(input.padding, "spec.padding", TITLE_DEFAULTS.padding, 0, 0.4);
+  const camera = parseCameraSpec(input.camera);
+  const screenOutline = parseScreenOutlineSpec(input.screenOutline);
   if (!Array.isArray(input.lines) || input.lines.length < 1 || input.lines.length > 6) {
     throw new Error("spec.lines must contain 1 to 6 lines");
   }
 
-  const presets = await materialLoader.loadIndex();
-  const lines = input.lines.map((raw, index) => {
-    const line = objectAt(raw, `spec.lines[${index}]`);
+  const customMaterials = new Map<string, TextMaterials>();
+  if (input.materials !== undefined) {
+    const rawMaterials = objectAt(input.materials, "spec.materials");
+    for (const [id, rawMat] of Object.entries(rawMaterials)) {
+      if (!id.trim()) throw new Error("spec.materials keys must be non-empty strings");
+      customMaterials.set(id, parseInlineMaterial(rawMat, `spec.materials.${id}`));
+    }
+  }
+
+  let builtinPresets: string[] | null = null;
+  const ensureBuiltinPresets = async () => {
+    if (!builtinPresets) {
+      builtinPresets = await materialLoader.loadIndex();
+    }
+    return builtinPresets;
+  };
+
+  const lines: Array<{
+    text: string;
+    fontId: string;
+    presetId?: string;
+    inlineMaterial?: TextMaterials;
+    size: number;
+    depth: number;
+    outlineWidth: number;
+    letterSpacing: number;
+    x: number;
+    y: number | undefined;
+    z: number;
+    rotX: number;
+    rotY: number;
+    rotZ: number;
+  }> = [];
+
+  for (let index = 0; index < input.lines.length; index++) {
+    const line = objectAt(input.lines[index], `spec.lines[${index}]`);
     if (typeof line.text !== "string" || !line.text.trim() || line.text.length > 80) {
       throw new Error(`spec.lines[${index}].text must contain 1 to 80 characters`);
     }
     const fontId = line.fontId === undefined ? TITLE_DEFAULTS.fontId : line.fontId;
-    const presetId = line.presetId === undefined ? TITLE_DEFAULTS.presetId : line.presetId;
     if (typeof fontId !== "string" || !(fontId in builtinFontsMap)) {
       throw new Error(`spec.lines[${index}].fontId is not an available built-in font`);
     }
-    if (typeof presetId !== "string" || !presets.includes(presetId)) {
-      throw new Error(`spec.lines[${index}].presetId is not an available material preset`);
+
+    let inlineMaterial: TextMaterials | undefined;
+    let presetId: string | undefined;
+    if (line.material !== undefined) {
+      inlineMaterial = parseInlineMaterial(line.material, `spec.lines[${index}].material`);
+    } else {
+      const requestedPreset = line.presetId === undefined ? TITLE_DEFAULTS.presetId : line.presetId;
+      if (typeof requestedPreset !== "string") {
+        throw new Error(`spec.lines[${index}].presetId is not an available material preset`);
+      }
+      if (customMaterials.has(requestedPreset)) {
+        inlineMaterial = customMaterials.get(requestedPreset)!;
+      } else {
+        const presets = await ensureBuiltinPresets();
+        if (!presets.includes(requestedPreset)) {
+          throw new Error(`spec.lines[${index}].presetId is not an available material preset`);
+        }
+        presetId = requestedPreset;
+      }
     }
+
     const size = numberAt(line.size, `spec.lines[${index}].size`, 10, 1, 50);
-    return {
+    lines.push({
       text: line.text,
       fontId,
       presetId,
+      inlineMaterial,
       size,
       depth: numberAt(line.depth, `spec.lines[${index}].depth`, 3, 0.1, 20),
       outlineWidth: numberAt(line.outlineWidth, `spec.lines[${index}].outlineWidth`, 0.4, 0, 3),
@@ -142,10 +264,10 @@ export async function prepareTitle(spec: unknown): Promise<{
       rotX: numberAt(line.rotX, `spec.lines[${index}].rotX`, 0, -180, 180),
       rotY: numberAt(line.rotY, `spec.lines[${index}].rotY`, 0, -180, 180),
       rotZ: numberAt(line.rotZ, `spec.lines[${index}].rotZ`, 0, -180, 180),
-    };
-  });
+    });
+  }
 
-  const uniquePresets = [...new Set(lines.map((line) => line.presetId))];
+  const uniquePresets = [...new Set(lines.map((line) => line.presetId).filter((id): id is string => Boolean(id)))];
   const materials = new Map(await Promise.all(uniquePresets.map(async (id) => [id, await materialLoader.loadMaterial(id)] as const)));
   const totalHeight = lines.reduce((sum, line) => sum + line.size * 1.25, 0);
   let cursor = totalHeight / 2;
@@ -167,11 +289,11 @@ export async function prepareTitle(spec: unknown): Promise<{
         rotX: line.rotX,
         rotY: line.rotY,
         rotZ: line.rotZ,
-        materials: materials.get(line.presetId)!,
+        materials: line.inlineMaterial ?? materials.get(line.presetId!)!,
       },
       position: [0, 0, 0],
       rotation: [0, 0, 0],
     };
   });
-  return { width, height, padding, texts };
+  return { width, height, padding, camera, screenOutline, texts };
 }

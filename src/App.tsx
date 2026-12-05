@@ -228,7 +228,7 @@ const AppContent: React.FC<AppContentProps> = ({ themeMode, onThemeToggle }) => 
         if (!renderMode) return;
         window.cube3DText = {
             getCapabilities: getTitleCapabilities,
-            renderTitle: async (spec) => {
+            renderTitle: async (spec, options) => {
                 if (renderingRef.current) throw new Error("A title render is already in progress");
                 renderingRef.current = true;
                 try {
@@ -245,16 +245,37 @@ const AppContent: React.FC<AppContentProps> = ({ themeMode, onThemeToggle }) => 
                         width: prepared.width,
                         height: prepared.height,
                         padding: prepared.padding,
+                        camera: prepared.camera,
+                        screenOutline: prepared.screenOutline,
                     });
                     const fileName = "cube-3d-text.png";
                     const url = URL.createObjectURL(blob);
                     if (lastRenderUrlRef.current) URL.revokeObjectURL(lastRenderUrlRef.current);
                     lastRenderUrlRef.current = url;
-                    const link = document.createElement("a");
-                    link.href = url;
-                    link.download = fileName;
-                    link.click();
-                    return { width: prepared.width, height: prepared.height, fileName, downloadUrl: url };
+                    const triggerDownload = options?.triggerDownload ?? true;
+                    if (triggerDownload) {
+                        const link = document.createElement("a");
+                        link.href = url;
+                        link.download = fileName;
+                        link.click();
+                    }
+                    let pngBase64: string | undefined;
+                    if (options?.returnBase64) {
+                        const bytes = new Uint8Array(await blob.arrayBuffer());
+                        let binary = "";
+                        const chunkSize = 0x8000;
+                        for (let i = 0; i < bytes.length; i += chunkSize) {
+                            binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+                        }
+                        pngBase64 = btoa(binary);
+                    }
+                    return {
+                        width: prepared.width,
+                        height: prepared.height,
+                        fileName,
+                        downloadUrl: url,
+                        ...(pngBase64 ? { pngBase64 } : {}),
+                    };
                 } finally {
                     renderingRef.current = false;
                 }

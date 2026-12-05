@@ -3,9 +3,13 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "bin": {
+    "cube-3d-text-render": "scripts/render-cli.mjs"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "render": "node scripts/render-cli.mjs",
     "lint": "eslint .",
     "test": "tsx --test tests/*.test.ts",
     "test:e2e": "yarn static-assets:pull && playwright test",

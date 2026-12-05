@@ -1,11 +1,32 @@
 import * as THREE from "three";
+import type { TitleCameraSpec, TitleScreenOutlineSpec } from "./titleRender";
 
-function fittedCamera(group: THREE.Group, width: number, height: number, padding: number): THREE.PerspectiveCamera {
+const DEFAULT_ELEVATION_DEG = Math.atan2(20, 50) * (180 / Math.PI);
+
+function cameraDirectionFromSpec(cameraSpec?: TitleCameraSpec): THREE.Vector3 {
+  const elevRad = THREE.MathUtils.degToRad(cameraSpec?.elevationDeg ?? DEFAULT_ELEVATION_DEG);
+  const azimRad = THREE.MathUtils.degToRad(cameraSpec?.azimuthDeg ?? 0);
+  const cosElev = Math.cos(elevRad);
+  return new THREE.Vector3(
+    cosElev * Math.sin(azimRad),
+    -Math.sin(elevRad),
+    cosElev * Math.cos(azimRad),
+  ).normalize();
+}
+
+function fittedCamera(
+  group: THREE.Group,
+  width: number,
+  height: number,
+  padding: number,
+  cameraSpec?: TitleCameraSpec,
+): THREE.PerspectiveCamera {
   const box = new THREE.Box3().setFromObject(group);
   if (box.isEmpty()) throw new Error("The title has no visible geometry");
   const center = box.getCenter(new THREE.Vector3());
-  const camera = new THREE.PerspectiveCamera(75, width / height, 0.1, 10000);
-  const direction = new THREE.Vector3(0, -20, 50).normalize();
+  const fov = cameraSpec?.fov ?? 75;
+  const camera = new THREE.PerspectiveCamera(fov, width / height, 0.1, 10000);
+  const direction = cameraDirectionFromSpec(cameraSpec);
   camera.position.copy(center).add(direction);
   camera.lookAt(center);
   camera.updateMatrixWorld();
@@ -30,6 +51,45 @@ function fittedCamera(group: THREE.Group, width: number, height: number, padding
   return camera;
 }
 
+function applyScreenOutline(
+  sourceCanvas: HTMLCanvasElement,
+  outlineSpec: TitleScreenOutlineSpec,
+): HTMLCanvasElement {
+  const radius = outlineSpec.width;
+  if (radius <= 0) return sourceCanvas;
+  const color = outlineSpec.color || "#141418";
+  const width = sourceCanvas.width;
+  const height = sourceCanvas.height;
+
+  const maskCanvas = document.createElement("canvas");
+  maskCanvas.width = width;
+  maskCanvas.height = height;
+  const maskCtx = maskCanvas.getContext("2d");
+  if (!maskCtx) throw new Error("Could not create outline mask canvas");
+  maskCtx.drawImage(sourceCanvas, 0, 0);
+  maskCtx.globalCompositeOperation = "source-in";
+  maskCtx.fillStyle = color;
+  maskCtx.fillRect(0, 0, width, height);
+
+  const outCanvas = document.createElement("canvas");
+  outCanvas.width = width;
+  outCanvas.height = height;
+  const outCtx = outCanvas.getContext("2d");
+  if (!outCtx) throw new Error("Could not create outlined PNG canvas");
+
+  const ringCount = Math.max(1, Math.ceil(radius / 3));
+  for (let ring = 1; ring <= ringCount; ring++) {
+    const r = (radius * ring) / ringCount;
+    const steps = Math.max(16, Math.ceil(2 * Math.PI * r));
+    for (let i = 0; i < steps; i++) {
+      const ang = (2 * Math.PI * i) / steps;
+      outCtx.drawImage(maskCanvas, Math.cos(ang) * r, Math.sin(ang) * r);
+    }
+  }
+  outCtx.drawImage(sourceCanvas, 0, 0);
+  return outCanvas;
+}
+
 export async function renderTitlePng(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
@@ -37,8 +97,12 @@ export async function renderTitlePng(
   width: number,
   height: number,
   padding: number,
+  options?: {
+    camera?: TitleCameraSpec;
+    screenOutline?: TitleScreenOutlineSpec;
+  },
 ): Promise<Blob> {
-  const camera = fittedCamera(group, width, height, padding);
+  const camera = fittedCamera(group, width, height, padding, options?.camera);
   const target = new THREE.WebGLRenderTarget(width, height, {
     format: THREE.RGBAFormat,
     type: THREE.UnsignedByteType,
@@ -75,8 +139,11 @@ export async function renderTitlePng(
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Could not create a PNG canvas");
     context.putImageData(new ImageData(flipped, width, height), 0, 0);
+    const finalCanvas = options?.screenOutline && options.screenOutline.width > 0
+      ? applyScreenOutline(canvas, options.screenOutline)
+      : canvas;
     return await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("PNG encoding failed")), "image/png");
+      finalCanvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("PNG encoding failed")), "image/png");
     });
   } finally {
     renderer.setRenderTarget(previousTarget);
