@@ -180,6 +180,30 @@ const Text3D = forwardRef<THREE.Group, Text3DProps>(({
         return mesh;
     }, [content.length, mainMesh, opts.overlay, overlayMaterial]);
 
+    useEffect(() => () => {
+        geometry.dispose();
+    }, [geometry]);
+
+    useEffect(() => () => {
+        geometryOutline.dispose();
+    }, [geometryOutline]);
+
+    useEffect(() => () => {
+        for (const mat of textMaterial) {
+            if (mat instanceof THREE.MeshBasicMaterial && mat.map) {
+                mat.map.dispose();
+            }
+            mat.dispose();
+        }
+    }, [textMaterial]);
+
+    useEffect(() => () => {
+        if (outlineMaterial.map) {
+            outlineMaterial.map.dispose();
+        }
+        outlineMaterial.dispose();
+    }, [outlineMaterial]);
+
     return <>
         <group ref={ref} position={position} rotation={rotation}>
             <primitive object={mainMesh} />

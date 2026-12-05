@@ -90,7 +90,14 @@ export const createMeshBasicMaterialFromOption = (
                 option.offset * offsetScale[1] + extraOffset[1]
             ), ...extra });
     } else if (option.mode === 'image') {
-        const texture = new THREE.TextureLoader().load(option.image);
+        const texture = new THREE.TextureLoader().load(
+            option.image,
+            undefined,
+            undefined,
+            () => {
+                texture.userData.loadError = `Failed to load material texture: ${option.image.slice(0, 80)}`;
+            },
+        );
         // 根据需求设置 wrap 模式与 repeat、offset 等
         texture.wrapS = THREE.RepeatWrapping;
         texture.wrapT = THREE.RepeatWrapping;

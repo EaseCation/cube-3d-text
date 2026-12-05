@@ -98,6 +98,83 @@ test("renders preset titles in three languages without changing saved work", asy
   }))).rejects.toThrow(/presetId/);
 });
 
+test("renders inline custom materials with camera override, screenOutline, and base64 return", async ({ page }) => {
+  await page.goto("/?mode=render");
+  await page.waitForFunction(() => !!(window as RenderWindow).cube3DText);
+
+  const tinyPixelPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const texturedMat = {
+    version: 1 as const,
+    material: {
+      front: { mode: "image" as const, image: tinyPixelPng, repeatX: 1, repeatY: 1, offsetX: 0, offsetY: 0 },
+      back: { mode: "color" as const, color: "#7a3b10" },
+      up: { mode: "color" as const, color: "#fff2a8" },
+      down: { mode: "color" as const, color: "#4d1e0a" },
+      left: { mode: "color" as const, color: "#8c3f12" },
+      right: { mode: "color" as const, color: "#8c3f12" },
+      outline: { mode: "color" as const, color: "#141418" },
+    },
+  };
+
+  const result = await page.evaluate((mat) => (window as RenderWindow).cube3DText.renderTitle(
+    {
+      version: 1,
+      width: 960,
+      height: 420,
+      padding: 0.14,
+      camera: { fov: 40, elevationDeg: -5, azimuthDeg: 0 },
+      screenOutline: { width: 4, color: "#141418" },
+      materials: { custom_gold: mat },
+      lines: [
+        {
+          text: "CUSTOM",
+          fontId: "Minecraft Ten",
+          presetId: "custom_gold",
+          outlineWidth: 0,
+        },
+      ],
+    },
+    { triggerDownload: false, returnBase64: true },
+  ), texturedMat);
+
+  expect(result.width).toBe(960);
+  expect(result.height).toBe(420);
+  expect(result.pngBase64).toBeTruthy();
+  const buf = Buffer.from(result.pngBase64!, "base64");
+  expect(buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
+  expect(buf.length).toBeGreaterThan(2000);
+
+  // Verify orthographic mode + explicit camera position/target + intuitive pitch/yaw/roll
+  const orthoRes = await page.evaluate((mat) => (window as RenderWindow).cube3DText.renderTitle(
+    {
+      version: 1,
+      width: 960,
+      height: 420,
+      padding: 0.14,
+      camera: {
+        type: "orthographic",
+        position: [0, -10, 60],
+        target: [0, 0, 0],
+        zoom: 1.0,
+      },
+      lines: [
+        {
+          text: "ORTHO",
+          fontId: "Minecraft Ten",
+          material: mat,
+          pitch: 4,
+          yaw: -6,
+          roll: 0,
+          outlineWidth: 0,
+        },
+      ],
+    },
+    { triggerDownload: false, returnBase64: true },
+  ), texturedMat);
+  expect(orthoRes.pngBase64).toBeTruthy();
+  expect(Buffer.from(orthoRes.pngBase64!, "base64").length).toBeGreaterThan(1500);
+});
+
 test("shows and copies localized skill text without narrow-screen overlap", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");

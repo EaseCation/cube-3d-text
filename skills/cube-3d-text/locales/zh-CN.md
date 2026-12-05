@@ -20,4 +20,4 @@ await window.cube3DText.renderTitle({
 
 调用会等待渲染完成并触发透明 PNG 下载。接收文件、查看图片；若浏览器工具未捕获下载事件，可使用返回结果中的 `downloadUrl` 在同一标签页获取图片。仅在需要调整时修改数据再调用。不要逐个点击滑块，也不要用固定延时猜测加载是否完成。
 
-`lines` 支持 1-6 行，每行必填 `text`；可选 `fontId`、`presetId`、`size`、`depth`、`outlineWidth`、`letterSpacing`、`x`、`y`、`z`、`rotX`、`rotY`、`rotZ`（旋转单位为度）。顶层可选 `width`、`height`、`padding`。省略坐标时自动排列文字，镜头自动适配画幅。只使用上列或能力查询返回的预设 ID。若浏览器工具无法执行页面 JavaScript 或接收下载，应明确告知用户这一限制。
+`lines` 支持 1-6 行，每行必填 `text`；可选 `fontId`、`presetId`、`material`（单行内联 `TextMaterials` 或 `SerializedMaterial`）、`size`、`depth`、`outlineWidth`、`letterSpacing`、`x`、`y`、`z`、`pitch`/`yaw`/`roll`（直观角度旋转，兼容旧字段 `rotX`/`rotY`/`rotZ`）。顶层可选 `width`、`height`、`padding`、`materials`（命名自定义材质字典，可供 `presetId` 引用，支持 base64 像素贴图）、`camera`（`{ type: "perspective" | "orthographic", fov, elevationDeg, azimuthDeg, position: [x,y,z], target: [x,y,z], zoom }`；`elevationDeg` 正值俯视、负值仰视，默认 `-21.8`）以及 `screenOutline`（`{ width, color }`，O(W·H) 精准 2D 外轮廓描边，保留文字内孔）。第二参数可传 `{ triggerDownload: false, returnBase64: true }` 直接返回 `pngBase64`。本地无头批量渲染可直接运行官方 CLI：`yarn render --jobs jobs.json --materials-dir ./materials --json`。若浏览器工具无法执行页面 JavaScript 或接收下载，应明确告知用户这一限制。

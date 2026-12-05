@@ -9,6 +9,7 @@ import { GLTFExporter, OBJExporter, STLExporter, OrbitControls as OrbitControlsI
 import { useMessage } from "../contexts/MessageContext.tsx";
 import { useLanguage } from "../language.tsx";
 import { renderTitlePng } from "../utils/renderTitlePng";
+import type { TitleCameraSpec, TitleScreenOutlineSpec } from "../utils/titleRender";
 
 // 相机配置常量
 const CAMERA_CONSTANTS = {
@@ -80,7 +81,15 @@ export interface ThreeCanvasHandle {
     takeScreenshot: () => void;
     resetCamera: () => void;
     exportScene: (format: "glb" | "gltf" | "obj" | "stl") => void;
-    renderPng: (options: { revision: number; lineCount: number; width: number; height: number; padding: number }) => Promise<Blob>;
+    renderPng: (options: {
+        revision: number;
+        lineCount: number;
+        width: number;
+        height: number;
+        padding: number;
+        camera?: TitleCameraSpec;
+        screenOutline?: TitleScreenOutlineSpec;
+    }) => Promise<Blob>;
 }
 
 interface ThreeCanvasProps {
@@ -211,7 +220,7 @@ const CanvasTools: React.FC<CanvasToolsProps> = ({
     const { gLang } = useLanguage();
 
     useImperativeHandle(canvasRef, () => ({
-        renderPng: async ({ revision, lineCount, width, height, padding }) => {
+        renderPng: async ({ revision, lineCount, width, height, padding, camera: renderCamera, screenOutline }) => {
             const deadline = Date.now() + 20000;
             let lastState = "scene unavailable";
             while (Date.now() < deadline) {
@@ -231,14 +240,25 @@ const CanvasTools: React.FC<CanvasToolsProps> = ({
                         const geometry = mesh.geometry as THREE.BufferGeometry;
                         if (!geometry.getAttribute("position")?.count) ready = false;
                         const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                        let textureError: string | null = null;
                         for (const material of materials) {
                             if (!(material instanceof THREE.MeshBasicMaterial) || !material.map) continue;
+                            if (typeof material.map.userData?.loadError === "string") {
+                                textureError = material.map.userData.loadError;
+                                break;
+                            }
                             const image = material.map.image as { width?: number; height?: number; complete?: boolean } | undefined;
                             if (!image?.width || !image?.height || image.complete === false) ready = false;
                         }
+                        if (textureError) {
+                            throw new Error(textureError);
+                        }
                     });
                     if (ready && meshCount >= lineCount) {
-                        return renderTitlePng(gl, scene, group, width, height, padding);
+                        return renderTitlePng(gl, scene, group, width, height, padding, {
+                            camera: renderCamera,
+                            screenOutline,
+                        });
                     }
                     lastState += `, meshes=${meshCount}, texturesReady=${ready}`;
                 }
