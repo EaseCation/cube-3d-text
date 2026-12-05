@@ -20,15 +20,78 @@ function fittedCamera(
   height: number,
   padding: number,
   cameraSpec?: TitleCameraSpec,
-): THREE.PerspectiveCamera {
+): THREE.Camera {
   const box = new THREE.Box3().setFromObject(group);
   if (box.isEmpty()) throw new Error("The title has no visible geometry");
   const center = box.getCenter(new THREE.Vector3());
+  const target = cameraSpec?.target
+    ? new THREE.Vector3(cameraSpec.target[0], cameraSpec.target[1], cameraSpec.target[2])
+    : center.clone();
+  const aspect = width / height;
+  const zoom = cameraSpec?.zoom ?? 1;
+  const boxRadius = Math.max(1, box.getSize(new THREE.Vector3()).length());
+  const direction = cameraSpec?.position
+    ? new THREE.Vector3(
+      cameraSpec.position[0] - target.x,
+      cameraSpec.position[1] - target.y,
+      cameraSpec.position[2] - target.z,
+    )
+    : cameraDirectionFromSpec(cameraSpec);
+  if (direction.lengthSq() < 1e-8) {
+    throw new Error("spec.camera.position must not equal spec.camera.target");
+  }
+  const unitDir = direction.clone().normalize();
+
+  if (cameraSpec?.type === "orthographic") {
+    const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, Math.max(4000, boxRadius * 10));
+    if (cameraSpec.position) {
+      ortho.position.set(cameraSpec.position[0], cameraSpec.position[1], cameraSpec.position[2]);
+    } else {
+      ortho.position.copy(target).addScaledVector(unitDir, Math.max(50, boxRadius * 2));
+    }
+    ortho.lookAt(target);
+    ortho.updateMatrixWorld();
+
+    const inverseRotation = ortho.quaternion.clone().invert();
+    let maxAbsX = 0.5;
+    let maxAbsY = 0.5;
+    for (const x of [box.min.x, box.max.x]) {
+      for (const y of [box.min.y, box.max.y]) {
+        for (const z of [box.min.z, box.max.z]) {
+          const local = new THREE.Vector3(x, y, z).sub(target).applyQuaternion(inverseRotation);
+          maxAbsX = Math.max(maxAbsX, Math.abs(local.x));
+          maxAbsY = Math.max(maxAbsY, Math.abs(local.y));
+        }
+      }
+    }
+    const usable = Math.max(0.1, 1 - padding * 2);
+    const halfH = Math.max(maxAbsY / usable, maxAbsX / (usable * aspect)) * 1.02;
+    const halfW = halfH * aspect;
+    ortho.left = -halfW;
+    ortho.right = halfW;
+    ortho.top = halfH;
+    ortho.bottom = -halfH;
+    ortho.zoom = zoom;
+    ortho.far = Math.max(4000, ortho.position.distanceTo(target) + boxRadius * 4);
+    ortho.updateProjectionMatrix();
+    ortho.updateMatrixWorld();
+    return ortho;
+  }
+
   const fov = cameraSpec?.fov ?? 75;
-  const camera = new THREE.PerspectiveCamera(fov, width / height, 0.1, 10000);
-  const direction = cameraDirectionFromSpec(cameraSpec);
-  camera.position.copy(center).add(direction);
-  camera.lookAt(center);
+  const camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 10000);
+  if (cameraSpec?.position) {
+    camera.position.set(cameraSpec.position[0], cameraSpec.position[1], cameraSpec.position[2]);
+    camera.zoom = zoom;
+    camera.far = Math.max(2000, camera.position.distanceTo(target) + boxRadius * 4);
+    camera.lookAt(target);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    return camera;
+  }
+
+  camera.position.copy(target).add(unitDir);
+  camera.lookAt(target);
   camera.updateMatrixWorld();
 
   const inverseRotation = camera.quaternion.clone().invert();
@@ -38,14 +101,15 @@ function fittedCamera(
   for (const x of [box.min.x, box.max.x]) {
     for (const y of [box.min.y, box.max.y]) {
       for (const z of [box.min.z, box.max.z]) {
-        const corner = new THREE.Vector3(x, y, z).sub(center).applyQuaternion(inverseRotation);
+        const corner = new THREE.Vector3(x, y, z).sub(target).applyQuaternion(inverseRotation);
         distance = Math.max(distance, corner.z + Math.abs(corner.x) / tanX, corner.z + Math.abs(corner.y) / tanY);
       }
     }
   }
-  camera.position.copy(center).addScaledVector(direction, distance * 1.02);
-  camera.far = Math.max(2000, distance + box.getSize(new THREE.Vector3()).length() * 2);
-  camera.lookAt(center);
+  camera.position.copy(target).addScaledVector(unitDir, distance * 1.02);
+  camera.zoom = zoom;
+  camera.far = Math.max(2000, distance + boxRadius * 2);
+  camera.lookAt(target);
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
   return camera;

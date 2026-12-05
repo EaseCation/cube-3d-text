@@ -142,6 +142,36 @@ test("renders inline custom materials with camera override, screenOutline, and b
   const buf = Buffer.from(result.pngBase64!, "base64");
   expect(buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
   expect(buf.length).toBeGreaterThan(2000);
+
+  // Verify orthographic mode + explicit camera position/target + intuitive pitch/yaw/roll
+  const orthoRes = await page.evaluate((mat) => (window as RenderWindow).cube3DText.renderTitle(
+    {
+      version: 1,
+      width: 960,
+      height: 420,
+      padding: 0.14,
+      camera: {
+        type: "orthographic",
+        position: [0, -10, 60],
+        target: [0, 0, 0],
+        zoom: 1.0,
+      },
+      lines: [
+        {
+          text: "ORTHO",
+          fontId: "Minecraft Ten",
+          material: mat,
+          pitch: 4,
+          yaw: -6,
+          roll: 0,
+          outlineWidth: 0,
+        },
+      ],
+    },
+    { triggerDownload: false, returnBase64: true },
+  ), solidMat);
+  expect(orthoRes.pngBase64).toBeTruthy();
+  expect(Buffer.from(orthoRes.pngBase64!, "base64").length).toBeGreaterThan(1500);
 });
 
 test("shows and copies localized skill text without narrow-screen overlap", async ({ page, context }) => {

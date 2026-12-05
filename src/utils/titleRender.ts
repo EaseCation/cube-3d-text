@@ -11,9 +11,13 @@ import {
 export type InlineMaterialSpec = SerializedMaterial | TextMaterials;
 
 export interface TitleCameraSpec {
+  type?: "perspective" | "orthographic";
   fov?: number;
   elevationDeg?: number;
   azimuthDeg?: number;
+  position?: [number, number, number];
+  target?: [number, number, number];
+  zoom?: number;
 }
 
 export interface TitleScreenOutlineSpec {
@@ -36,6 +40,9 @@ export interface TitleLineSpec {
   rotX?: number;
   rotY?: number;
   rotZ?: number;
+  pitch?: number;
+  yaw?: number;
+  roll?: number;
 }
 
 export interface TitleRenderSpec {
@@ -134,10 +141,29 @@ function parseInlineMaterial(value: unknown, path: string): TextMaterials {
   throw new Error(`${path} must be a valid TextMaterials or SerializedMaterial object`);
 }
 
+function vec3At(value: unknown, path: string): [number, number, number] {
+  if (!Array.isArray(value) || value.length !== 3) {
+    throw new Error(`${path} must be a [x, y, z] array of 3 numbers`);
+  }
+  return [
+    numberAt(value[0], `${path}[0]`, 0, -10000, 10000),
+    numberAt(value[1], `${path}[1]`, 0, -10000, 10000),
+    numberAt(value[2], `${path}[2]`, 0, -10000, 10000),
+  ];
+}
+
 function parseCameraSpec(value: unknown): TitleCameraSpec | undefined {
   if (value === undefined) return undefined;
   const cam = objectAt(value, "spec.camera");
+  let type: "perspective" | "orthographic" | undefined;
+  if (cam.type !== undefined) {
+    if (cam.type !== "perspective" && cam.type !== "orthographic") {
+      throw new Error('spec.camera.type must be "perspective" or "orthographic"');
+    }
+    type = cam.type;
+  }
   return {
+    type,
     fov: cam.fov === undefined ? undefined : numberAt(cam.fov, "spec.camera.fov", 75, 10, 120),
     elevationDeg: cam.elevationDeg === undefined
       ? undefined
@@ -145,6 +171,9 @@ function parseCameraSpec(value: unknown): TitleCameraSpec | undefined {
     azimuthDeg: cam.azimuthDeg === undefined
       ? undefined
       : numberAt(cam.azimuthDeg, "spec.camera.azimuthDeg", 0, -180, 180),
+    position: cam.position === undefined ? undefined : vec3At(cam.position, "spec.camera.position"),
+    target: cam.target === undefined ? undefined : vec3At(cam.target, "spec.camera.target"),
+    zoom: cam.zoom === undefined ? undefined : numberAt(cam.zoom, "spec.camera.zoom", 1, 0.1, 10),
   };
 }
 
@@ -261,9 +290,9 @@ export async function prepareTitle(spec: unknown): Promise<{
       x: numberAt(line.x, `spec.lines[${index}].x`, 0, -100, 100),
       y: line.y === undefined ? undefined : numberAt(line.y, `spec.lines[${index}].y`, 0, -100, 100),
       z: numberAt(line.z, `spec.lines[${index}].z`, 0, -100, 100),
-      rotX: numberAt(line.rotX, `spec.lines[${index}].rotX`, 0, -180, 180),
-      rotY: numberAt(line.rotY, `spec.lines[${index}].rotY`, 0, -180, 180),
-      rotZ: numberAt(line.rotZ, `spec.lines[${index}].rotZ`, 0, -180, 180),
+      rotX: numberAt(line.yaw ?? line.rotX, `spec.lines[${index}].rotX`, 0, -180, 180),
+      rotY: numberAt(line.pitch ?? line.rotY, `spec.lines[${index}].rotY`, 0, -180, 180),
+      rotZ: numberAt(line.roll ?? line.rotZ, `spec.lines[${index}].rotZ`, 0, -180, 180),
     });
   }
 
